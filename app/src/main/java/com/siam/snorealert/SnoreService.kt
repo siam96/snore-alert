@@ -31,6 +31,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
+import kotlin.math.log10
+import kotlin.math.sqrt
 
 class SnoreService : Service() {
 
@@ -39,6 +41,8 @@ class SnoreService : Service() {
         const val PREFS = "snore"
 
         @Volatile var running = false
+        @Volatile var level = 0      // loudness right now, 0-90
+        @Volatile var peak = 0       // loudest in the last 8 seconds
         @Volatile var status = "বন্ধ আছে"
 
         private const val RATE = 16000
@@ -146,6 +150,7 @@ class SnoreService : Service() {
             val chunk = ShortArray(HOP)
             val events = ArrayDeque<Long>()
             var wasSnoring = false
+            val recent = ArrayDeque<Int>()
             var lastEvent = 0L
             var alertAt = 0L
 
@@ -166,6 +171,18 @@ class SnoreService : Service() {
                     continue
                 }
 
+                // Loudness: the strongest 0.1 s part of the newest sound
+                var loudest = 0.0
+                for (start in 0..HOP - 1600 step 1600) {
+                    var sum = 0.0
+                    for (i in start until start + 1600) sum += chunk[i].toDouble() * chunk[i]
+                    loudest = maxOf(loudest, sqrt(sum / 1600))
+                }
+                level = (20 * log10(maxOf(loudest, 1.0) / 32768) + 90).toInt().coerceIn(0, 90)
+                recent.addLast(level)
+                if (recent.size > 16) recent.removeFirst()
+                peak = recent.max()
+
                 audio.load(FloatArray(WINDOW) { window[it] / 32768f })
                 val score = classifier.classify(audio)
                     .classificationResults().firstOrNull()
@@ -179,7 +196,10 @@ class SnoreService : Service() {
                     2 -> 0.15f
                     else -> 0.3f
                 }
-                val snoring = score >= threshold
+                // Quiet breathing is ignored: the sound must also be loud enough.
+                // The model looks at about 1 s, so check the last two loudness values.
+                val loud = recent.takeLast(2).max() >= prefs.getInt("loudness", 50)
+                val snoring = score >= threshold && loud
 
                 if (snoring && !wasSnoring && now - lastEvent >= MIN_GAP_MS) {
                     lastEvent = now
@@ -261,6 +281,8 @@ class SnoreService : Service() {
     override fun onDestroy() {
         active = false
         running = false
+        level = 0
+        peak = 0
         if (!status.startsWith("সমস্যা")) status = "বন্ধ আছে"
         worker?.join(1500)
         handler.removeCallbacksAndMessages(null)

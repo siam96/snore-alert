@@ -25,6 +25,7 @@ import android.widget.TextView
 class MainActivity : Activity() {
 
     private lateinit var status: TextView
+    private lateinit var meter: TextView
     private lateinit var button: Button
     private lateinit var report: TextView
     private val handler = Handler(Looper.getMainLooper())
@@ -32,12 +33,13 @@ class MainActivity : Activity() {
     private val refresh = object : Runnable {
         override fun run() {
             status.text = SnoreService.status
+            meter.text = "এখন শব্দ: ${SnoreService.level}   |   সর্বোচ্চ (৮ সেকেন্ডে): ${SnoreService.peak}"
             button.text = if (SnoreService.running) "Stop" else "Start"
             val log = getSharedPreferences(SnoreService.PREFS, MODE_PRIVATE)
                 .getString("log", "") ?: ""
             val lines = log.lines().filter { it.isNotBlank() }
             report.text = "নাক ডেকেছে: ${lines.size} বার\n\n" + lines.reversed().joinToString("\n")
-            handler.postDelayed(this, 1000)
+            handler.postDelayed(this, 500)
         }
     }
 
@@ -90,11 +92,14 @@ class MainActivity : Activity() {
         root.addView(label("Snore Alert", 28f))
         status = label("", 18f)
         root.addView(status)
+        meter = label("", 16f)
+        root.addView(meter)
         button = Button(this).apply { setOnClickListener { toggle() } }
         root.addView(button)
 
         number("কতবার নাক ডাকলে অ্যালার্ট (১–৫০)", "count", 2, 50)
         number("ভাইব্রেশন কত সেকেন্ড (১–৬০)", "seconds", 5, 60)
+        number("কত জোরে হলে গুনবে (১–৯০)", "loudness", 50, 90)
         sensitivity()
 
         root.addView(Button(this).apply {
