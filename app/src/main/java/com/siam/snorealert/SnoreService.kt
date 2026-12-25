@@ -6,6 +6,7 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.media.AudioAttributes
@@ -46,6 +47,16 @@ class SnoreService : Service() {
         private const val COUNT_WINDOW_MS = 15_000L
         private const val MIN_GAP_MS = 2_000L
         private const val ESCALATE_MS = 10_000L
+
+        /** Full-strength vibration for about [seconds] seconds. */
+        fun vibrate(context: Context, seconds: Int) {
+            val timings = LongArray(seconds * 2) { if (it % 2 == 0) 850L else 150L }
+            val strengths = IntArray(seconds * 2) { if (it % 2 == 0) 255 else 0 }
+            val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
+            @Suppress("DEPRECATION")
+            context.getSystemService(Vibrator::class.java)
+                .vibrate(VibrationEffect.createWaveform(timings, strengths, -1), attributes)
+        }
     }
 
     private var worker: Thread? = null
@@ -174,12 +185,15 @@ class SnoreService : Service() {
                     lastEvent = now
                     events.addLast(now)
                     logSnore()
-                    while (events.isNotEmpty() && now - events.first() > COUNT_WINDOW_MS) {
+                    val needed = prefs.getInt("count", 2)
+                    // A larger count needs a longer time span (about 6 s per snore)
+                    val countWindow = maxOf(COUNT_WINDOW_MS, needed * 6000L)
+                    while (events.isNotEmpty() && now - events.first() > countWindow) {
                         events.removeFirst()
                     }
-                    if (events.size >= prefs.getInt("count", 2)) {
+                    if (events.size >= needed) {
                         // Still snoring soon after the last alert: make it stronger
-                        val strong = alertAt != 0L && now - alertAt < ESCALATE_MS + COUNT_WINDOW_MS
+                        val strong = alertAt != 0L && now - alertAt < ESCALATE_MS + countWindow
                         alert(strong, prefs.getBoolean("ringtone", false))
                         alertAt = now
                         events.clear()
@@ -204,15 +218,13 @@ class SnoreService : Service() {
     }
 
     private fun alert(strong: Boolean, useRingtone: Boolean) {
-        val duration = if (strong) 4000L else 1500L
+        val chosen = getSharedPreferences(PREFS, MODE_PRIVATE).getInt("seconds", 5)
+        val seconds = if (strong) chosen * 2 else chosen
+        val duration = seconds * 1000L
         muteUntil = SystemClock.elapsedRealtime() + duration + 1500L
 
-        val pattern = if (strong) longArrayOf(0, 800, 200, 800, 200, 800, 200, 800)
-        else longArrayOf(0, 500, 300, 500)
+        vibrate(this, seconds)
         val attributes = AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM).build()
-        @Suppress("DEPRECATION")
-        getSystemService(Vibrator::class.java)
-            .vibrate(VibrationEffect.createWaveform(pattern, -1), attributes)
 
         if (strong && useRingtone) handler.post { playRingtone(attributes, duration) }
     }

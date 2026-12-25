@@ -8,10 +8,14 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.text.Editable
+import android.text.InputType
+import android.text.TextWatcher
 import android.view.View
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -51,16 +55,32 @@ class MainActivity : Activity() {
             textSize = size
             setPadding(0, pad / 2, 0, pad / 2)
         }
-        fun choice(title: String, key: String, options: List<String>, default: Int, offset: Int) {
+        fun number(title: String, key: String, default: Int, max: Int) {
             root.addView(label(title, 16f))
+            root.addView(EditText(this).apply {
+                inputType = InputType.TYPE_CLASS_NUMBER
+                setText(prefs.getInt(key, default).toString())
+                addTextChangedListener(object : TextWatcher {
+                    override fun afterTextChanged(text: Editable?) {
+                        val value = text.toString().toIntOrNull() ?: return
+                        prefs.edit().putInt(key, value.coerceIn(1, max)).apply()
+                    }
+                    override fun beforeTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                    override fun onTextChanged(s: CharSequence?, a: Int, b: Int, c: Int) {}
+                })
+            })
+        }
+        fun sensitivity() {
+            root.addView(label("সংবেদনশীলতা", 16f))
             root.addView(Spinner(this).apply {
                 adapter = ArrayAdapter(
-                    this@MainActivity, android.R.layout.simple_spinner_dropdown_item, options
+                    this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                    listOf("কম", "মাঝারি", "বেশি")
                 )
-                setSelection(prefs.getInt(key, default) - offset)
+                setSelection(prefs.getInt("sensitivity", 1))
                 onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                     override fun onItemSelected(p: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                        prefs.edit().putInt(key, pos + offset).apply()
+                        prefs.edit().putInt("sensitivity", pos).apply()
                     }
                     override fun onNothingSelected(p: AdapterView<*>?) {}
                 }
@@ -73,8 +93,14 @@ class MainActivity : Activity() {
         button = Button(this).apply { setOnClickListener { toggle() } }
         root.addView(button)
 
-        choice("কতবার নাক ডাকলে অ্যালার্ট", "count", listOf("১ বার", "২ বার", "৩ বার"), 2, 1)
-        choice("সংবেদনশীলতা", "sensitivity", listOf("কম", "মাঝারি", "বেশি"), 1, 0)
+        number("কতবার নাক ডাকলে অ্যালার্ট (১–৫০)", "count", 2, 50)
+        number("ভাইব্রেশন কত সেকেন্ড (১–৬০)", "seconds", 5, 60)
+        sensitivity()
+
+        root.addView(Button(this).apply {
+            text = "ভাইব্রেশন পরীক্ষা"
+            setOnClickListener { SnoreService.vibrate(this@MainActivity, prefs.getInt("seconds", 5)) }
+        })
 
         root.addView(Switch(this).apply {
             text = "না থামলে রিংটোন বাজাও"
